@@ -1,6 +1,22 @@
-version: '3.8'
-
 services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3001
+      POSTGRES_URI: postgres://taskuser:taskpassword@postgres:5432/taskdb
+      MONGODB_URI: mongodb://mongodb:27017/taskapp
+      JWT_SECRET: ${JWT_SECRET:-change_me}
+      REMINDER_LEAD_MINUTES: ${REMINDER_LEAD_MINUTES:-60}
+      REMINDER_WEBHOOK_URL: ${REMINDER_WEBHOOK_URL:-}
+      ANALYTICS_WEBHOOK_URL: ${ANALYTICS_WEBHOOK_URL:-}
+    ports:
+      - "3001:3001"
+    depends_on:
+      - postgres
+      - mongodb
+
   postgres:
     image: postgres:15-alpine
     environment:

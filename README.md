@@ -1,145 +1,222 @@
-# Task Management API
+# Task Management API (Assignment 3)
 
-A secure, data-driven RESTful API for managing tasks. 
-Uses Node.js, Express.js, PostgreSQL for User data, and MongoDB for Task data.
+Secure REST API with event-driven reminders, category/tag management, and simulated external webhook integration.
+
+## Tech Stack
+- Node.js + Express.js
+- PostgreSQL (`pg`) for users
+- MongoDB (`mongodb`) for tasks, categories, tags
+- JWT auth (`jsonwebtoken`), password hashing (`bcryptjs`)
+- Validation with `joi`
 
 ## Features
-- User registration & login with hashed passwords (bcrypt)
-- JWT-based authentication
-- Users can create, read, update, and delete their own tasks.
-- Joi data validation for requests.
-- Global error handling.
 
-## Setup & Run Locally
+### Core Auth + Task Management
+- Register/login with hashed password and JWT.
+- Authenticated profile endpoint.
+- Task CRUD scoped by `userId` (no cross-user access).
 
-### Prerequisites
-- Docker & Docker Compose (recommended)
-- Node.js (v16+)
+### Real-time Task Reminders (Simulated)
+- On task create/update with `dueDate` (`due_date` alias supported), system schedules in-memory reminder.
+- Reminder fires `REMINDER_LEAD_MINUTES` before due date (default `60`).
+- If due date updated, old reminder canceled and new one scheduled.
+- If task marked `completed` or deleted, reminder canceled.
+- Reminder event logs to console + `logs/notifications.log`.
+- Optional reminder webhook call if `REMINDER_WEBHOOK_URL` exists.
 
-### Installation
-1. Clone the repository and navigate into it.
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
+### Categories + Tags
+- Dynamic user-owned categories (`/api/categories` CRUD).
+- Dynamic user-owned tags (`/api/tags` CRUD), tag text is free-form.
+- Task supports `category` (string) and `tags` (array of strings).
+- Filter endpoint supports category/tags/status: `GET /api/tasks/filter`.
 
-### Running Databases
-We use Docker Compose to spin up PostgreSQL and MongoDB.
+### External Analytics Webhook (Simulated)
+- When task status transitions to `completed`, API emits event.
+- Event handler sends `POST` webhook to `ANALYTICS_WEBHOOK_URL`.
+- Retry logic: up to 3 retries, exponential backoff (`1s`, `2s`, `4s`).
+- Delivery logs written to console + `logs/notifications.log`.
+
+## Setup
+
+### 1) Install
 ```bash
-docker-compose up -d
+npm install
 ```
 
-### Environment Variables
-A `.env` file is already provided for local setup with Docker, but generally, it looks like this:
+### 2) Configure env
+Create `.env` (or copy from `.env.example`):
+
 ```env
-PORT=3000
-POSTGRES_URI=postgres://taskuser:taskpassword@localhost:5432/taskdb
+PORT=3001
+POSTGRES_URI=postgres://taskuser:taskpassword@localhost:5433/taskdb
 MONGODB_URI=mongodb://localhost:27017/taskapp
-JWT_SECRET=super_secret_jwt_key_123
+JWT_SECRET=replace_with_strong_secret
+
+# Reminder config
+REMINDER_LEAD_MINUTES=60
+REMINDER_WEBHOOK_URL=
+
+# Analytics webhook on task completion
+ANALYTICS_WEBHOOK_URL=
 ```
 
-### Running the Server
+### 3) Run option A (Dockerized app + databases)
+```bash
+docker-compose up --build
+```
+
+App runs on `http://localhost:3001`.
+
+### 4) Run option B (Local Node app + Docker databases)
+Run databases first:
+```bash
+docker-compose up -d postgres mongodb
+```
+
+Run API locally:
 ```bash
 npm run dev
 ```
-Or
+or
 ```bash
-node src/server.js
+npm start
 ```
 
 ## Folder Structure
-- `src/config/`: Database connection setups (Postgres, Mongo).
-- `src/controllers/`: Route logic for Auth and Tasks.
-- `src/middlewares/`: JWT authentication and error handling.
-- `src/models/`: Raw pg wrapper for User, raw mongodb collection wrapper for Task.
-- `src/routes/`: Express routers for API endpoints.
-- `src/validators/`: Joi schemas for request body validation.
+- `src/config/` DB connection config.
+- `src/controllers/` route handlers.
+- `src/events/` event bus + event handler registration.
+- `src/middlewares/` auth + global error handler.
+- `src/models/` DB collection/table wrappers.
+- `src/routes/` API route definitions.
+- `src/services/` reminder scheduler, notifications, webhook retry logic.
+- `src/validators/` Joi schemas.
 
-## Architecture Decisions
-- **Microservice-ready DB segregation**: Users in a relational DB (PostgreSQL) for transactional consistency, Tasks in NoSQL (MongoDB) for flexible schema storage.
-- **Controller-Service-Router Pattern**: Separation of concerns.
-- **Global Error Handler**: Standardizes the error response structure across the app.
+## Design Choices
+
+### Categories
+- Chosen dynamic user-defined categories.
+- Reason: flexible for personal/team workflows, no hardcoded enum migration.
+- Category rename/delete cascades into user tasks for consistency.
+
+### Tags
+- Tags stored as free-form strings in task docs.
+- Separate tag CRUD endpoints maintain reusable tag list per user.
+- Tag rename/delete propagates to existing user tasks.
+
+### Reminder Scheduling
+- In-memory `setTimeout` scheduler for simplicity.
+- `taskId -> timeout` map enables cancellation/reschedule.
+- Scheduler rehydrates on server boot by scanning pending tasks with due date.
+- Tradeoff: in-memory jobs lost if process restarts; acceptable for simulation scope.
+
+### Webhook Retry
+- Event-driven completion webhook (decoupled from request/response path).
+- `fetch` + retry loop with exponential backoff.
+- Logs every retry/success/failure to file + console.
 
 ## API Documentation
 
-### Authentication Endpoints
+All endpoints below require `Authorization: Bearer <token>` except register/login.
 
-#### Register User
-- **POST** `/api/auth/register`
-- **Body:**
-  ```json
-  {
-    "email": "user@example.com",
-    "password": "password123"
-  }
-  ```
-- **Response (201):**
-  ```json
-  {
-    "message": "User registered successfully",
-    "userId": "uuid"
-  }
-  ```
+### Auth
 
-#### Login User
-- **POST** `/api/auth/login`
-- **Body:**
-  ```json
-  {
-    "email": "user@example.com",
-    "password": "password123"
-  }
-  ```
-- **Response (200):**
-  ```json
-  {
-    "token": "jwt_token_here"
-  }
-  ```
+#### `POST /api/auth/register`
+```json
+{
+  "email": "user@example.com",
+  "password": "password123"
+}
+```
 
-#### Get Profile
-- **GET** `/api/auth/profile`
-- **Headers:** `Authorization: Bearer <token>`
-- **Response (200):** User details.
+#### `POST /api/auth/login`
+```json
+{
+  "email": "user@example.com",
+  "password": "password123"
+}
+```
 
-### Task Endpoints (Require Authentication)
-**Header for all below:** `Authorization: Bearer <token>`
+#### `GET /api/auth/profile`
 
-#### Create Task
-- **POST** `/api/tasks`
-- **Body:**
-  ```json
-  {
-    "title": "My Task",
-    "description": "Details",
-    "dueDate": "2023-12-31T00:00:00Z"
-  }
-  ```
-- **Response (201):** Task object.
+### Tasks
 
-#### Get All Tasks
-- **GET** `/api/tasks`
-- **Response (200):** Array of Task objects belonging to the user.
+#### `POST /api/tasks`
+```json
+{
+  "title": "Finish report",
+  "description": "Quarterly report",
+  "dueDate": "2026-04-12T20:00:00.000Z",
+  "status": "pending",
+  "category": "Work",
+  "tags": ["High Priority", "Client A"]
+}
+```
 
-#### Get Task by ID
-- **GET** `/api/tasks/:id`
-- **Response (200):** Task object.
+Notes:
+- `due_date` also accepted (converted to `dueDate`).
+- `status` default = `pending`.
 
-#### Update Task
-- **PUT** `/api/tasks/:id`
-- **Body:** (Any subset of fields)
-  ```json
-  {
-    "status": "completed"
-  }
-  ```
-- **Response (200):** Updated Task object.
+#### `GET /api/tasks`
+Get all user tasks.
 
-#### Delete Task
-- **DELETE** `/api/tasks/:id`
-- **Response (200):**
-  ```json
-  {
-    "message": "Task deleted successfully"
-  }
-  ```
+#### `GET /api/tasks/filter?category=Work&tags=High%20Priority,Client%20A&status=pending`
+Filter by any combination of category, comma-separated tags (all tags must match), and status.
+
+#### `GET /api/tasks/:id`
+
+#### `PUT /api/tasks/:id`
+Partial updates allowed.
+
+#### `DELETE /api/tasks/:id`
+
+### Categories
+
+#### `POST /api/categories`
+```json
+{ "name": "Work" }
+```
+
+#### `GET /api/categories`
+
+#### `GET /api/categories/:id`
+
+#### `PUT /api/categories/:id`
+```json
+{ "name": "Personal" }
+```
+
+#### `DELETE /api/categories/:id`
+
+### Tags
+
+#### `POST /api/tags`
+```json
+{ "name": "High Priority" }
+```
+
+#### `GET /api/tags`
+
+#### `GET /api/tags/:id`
+
+#### `PUT /api/tags/:id`
+```json
+{ "name": "Bug Fix" }
+```
+
+#### `DELETE /api/tags/:id`
+
+## Error Handling
+- `400` validation or malformed IDs.
+- `401` missing/invalid JWT.
+- `404` not found.
+- `500` internal errors.
+
+## Demo Checklist (for 7-min video)
+- Setup (docker + npm run dev).
+- Register/login.
+- Create task with due date and show reminder log line.
+- Create categories/tags and create tasks using them.
+- Filter tasks with `/api/tasks/filter`.
+- Mark task completed and show webhook payload delivery on webhook.site.
+- Show reminder cancel/reschedule by updating due date and completing task.
